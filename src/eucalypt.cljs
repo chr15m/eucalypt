@@ -357,6 +357,22 @@
      :attrs final-attrs
      :content final-content}))
 
+(defn set-value! [element value preserve-selection?]
+  (let [tag (.-tagName element)]
+    (if (and (= "SELECT" tag) (.-multiple element))
+      (let [value-set (set value)]
+        (doseq [opt (.-options element)]
+          (aset opt "selected" (contains? value-set (.-value opt)))))
+      (if (and preserve-selection?
+               (or (= "INPUT" tag) (= "TEXTAREA" tag))
+               (identical? element (.-activeElement js/document)))
+        (let [s (.-selectionStart element)
+              e (.-selectionEnd element)]
+          (aset element "value" value)
+          (set! (.-selectionStart element) s)
+          (set! (.-selectionEnd element) e))
+        (aset element "value" value)))))
+
 (defn- create-element [hiccup current-ns render-state]
   (let [{:keys [tag-name attrs content]} (parse-hiccup hiccup)
         value (:value attrs)
@@ -378,11 +394,7 @@
       (aset element "---ref-fn" ref-fn)
       (queue-ref! (:runtime @render-state) ref-fn element))
     (when (some? value)
-      (if (and (= "SELECT" (.-tagName element)) (.-multiple element))
-        (let [value-set (set value)]
-          (doseq [opt (.-options element)]
-            (aset opt "selected" (contains? value-set (.-value opt)))))
-        (aset element "value" value)))
+      (set-value! element value false))
     element))
 
 (defn- component->hiccup [normalized-component]
@@ -740,20 +752,7 @@
              (apply-ref-change dom-a (:ref a-attrs) (:ref b-attrs) rt preserve-ref?))
            (let [b-value (:value b-attrs)]
              (when (and (contains? b-attrs :value) (not= (:value a-attrs) b-value))
-               (if (and (= "SELECT" (.-tagName dom-a)) (.-multiple dom-a))
-                 (let [value-set (set b-value)]
-                   (doseq [opt (.-options dom-a)]
-                     (aset opt "selected" (contains? value-set (.-value opt)))))
-                 (let [tag (.-tagName dom-a)
-                       is-text-input (or (= "INPUT" tag) (= "TEXTAREA" tag))
-                       is-active (identical? dom-a (.-activeElement js/document))]
-                   (if (and is-text-input is-active)
-                     (let [s (.-selectionStart dom-a)
-                           e (.-selectionEnd dom-a)]
-                       (aset dom-a "value" b-value)
-                       (set! (.-selectionStart dom-a) s)
-                       (set! (.-selectionEnd dom-a) e))
-                     (aset dom-a "value" b-value))))))
+               (set-value! dom-a b-value true)))
            dom-a))))))
 
 (defn- update-mounted-info! [runtime normalized-component hiccup dom container render-state]
