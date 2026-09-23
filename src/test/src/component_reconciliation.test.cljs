@@ -262,6 +262,45 @@
             (r/render [explicit-child-component "ignored"] container)
             (th/assert-equal (.-innerHTML container) "<div>explicit</div>")))))))
 
+(describe "Nested component evaluation"
+  (fn []
+    (it "should render a nested form-1 component once on mount"
+      (fn []
+        (let [container (.createElement js/document "div")
+              calls (atom {:parent 0 :child 0})]
+          (.appendChild js/document.body container)
+          (letfn [(child []
+                    (swap! calls update :child inc)
+                    [:span "child"])
+                  (parent []
+                    (swap! calls update :parent inc)
+                    [:div [child]])]
+            (r/render [parent] container)
+            (js/console.log "Nested form-1 mount:" (pr-str @calls))
+            (th/assert-equal (.-innerHTML container)
+                             "<div><span>child</span></div>")
+            (th/assert-equal @calls {:parent 1 :child 1})))))
+
+    (it "should initialize and render a nested form-2 component once"
+      (fn []
+        (let [container (.createElement js/document "div")
+              calls (atom {:parent 0 :init 0 :render 0})]
+          (.appendChild js/document.body container)
+          (letfn [(child []
+                    (swap! calls update :init inc)
+                    (let [local-state (r/atom "child")]
+                      (fn []
+                        (swap! calls update :render inc)
+                        [:span @local-state])))
+                  (parent []
+                    (swap! calls update :parent inc)
+                    [:div [child]])]
+            (r/render [parent] container)
+            (js/console.log "Nested form-2 mount:" (pr-str @calls))
+            (th/assert-equal (.-innerHTML container)
+                             "<div><span>child</span></div>")
+            (th/assert-equal @calls {:parent 1 :init 1 :render 1})))))))
+
 (describe "Component initialization"
   (fn []
     (it "should not crash when setting state in constructor"
