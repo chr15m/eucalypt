@@ -351,11 +351,18 @@
     element))
 
 (defn- component->hiccup [normalized-component]
-  (let [[config & params] normalized-component
-        reagent-render (:reagent-render config)]
-    (apply reagent-render params)))
+  (let [[instance & params] normalized-component]
+    (if (:needs-init instance)
+      (let [result (apply (:reagent-render instance) params)]
+        (aset instance "needs-init" false)
+        (if (fn? result)
+          (do
+            (aset instance "reagent-render" result)
+            (apply result params))
+          result))
+      (apply (:reagent-render instance) params))))
 
-(defn- fetch-or-create-component-instance [a-fn params-vec component-meta render-state]
+(defn- fetch-or-create-component-instance [a-fn _params-vec component-meta render-state]
   (let [runtime (render-state-runtime render-state)
         component-cache (runtime-component-cache runtime)
         fn-cache (when component-cache (get component-cache a-fn))
@@ -364,17 +371,14 @@
                        (if render-state
                          (next-positional-key! render-state)
                          (random-uuid)))
-        cached-instance (or (get-in fn-cache [instance-key :instance])
-                            (get-in fn-cache [:form-1-instance :instance]))]
+        cached-instance (get-in fn-cache [instance-key :instance])]
     (or cached-instance
-        (let [func-or-hiccup (apply a-fn params-vec)
-              [instance cache-key type] (if (fn? func-or-hiccup)
-                                          [{:reagent-render func-or-hiccup} instance-key :form-2]
-                                          [{:reagent-render a-fn} :form-1-instance :form-1])]
+        (let [instance {:reagent-render a-fn
+                        :needs-init true}]
           (update-component-cache! runtime
                                    (fn [cache]
                                      (let [fn-cache (or (get cache a-fn) (empty-js-map))
-                                           new-fn-cache (assoc fn-cache cache-key {:type type :instance instance})]
+                                           new-fn-cache (assoc fn-cache instance-key {:instance instance})]
                                        (assoc cache a-fn new-fn-cache))))
           instance))))
 
@@ -679,9 +683,7 @@
     normalized-component
     render-state
     (fn []
-      (let [reagent-render (-> normalized-component first :reagent-render)
-            params (rest normalized-component)
-            hiccup (apply reagent-render params)
+      (let [hiccup (component->hiccup normalized-component)
             base-ns (:base-namespace @render-state)
             dom (hiccup->dom hiccup base-ns render-state)]
         [hiccup dom]))))
