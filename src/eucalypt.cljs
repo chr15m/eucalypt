@@ -131,9 +131,7 @@
 
 (defn- assoc-runtime-mounted-info! [runtime normalized-component info]
   (when runtime
-    (swap! runtime update :mounted-components
-           (fn [components]
-             (assoc (or components (empty-js-map)) normalized-component info)))))
+    (swap! runtime update :mounted-components assoc normalized-component info)))
 
 (defn- create-render-state [{:keys [base-namespace runtime]}]
   (core-atom {:active true
