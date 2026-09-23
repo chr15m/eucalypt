@@ -269,10 +269,23 @@
       (.removeAttribute element "class")
       (.setAttribute element "class" normalized))))
 
-(defn- apply-ref-change [element old-ref new-ref]
+(defn- queue-ref! [runtime ref-fn element]
+  (when (and runtime ref-fn element)
+    (swap! (:ref-queue @runtime) conj [ref-fn element])))
+
+(defn- flush-refs! [runtime]
+  (when-let [q (:ref-queue (when runtime @runtime))]
+    (let [refs @q]
+      (when (seq refs)
+        (reset! q [])
+        (doseq [[ref-fn el] refs]
+          (when (fn? ref-fn)
+            (ref-fn el)))))))
+
+(defn- apply-ref-change [element old-ref new-ref runtime]
   (when (not= old-ref new-ref)
     (when old-ref (old-ref nil))
-    (when new-ref (new-ref element))
+    (when new-ref (queue-ref! runtime new-ref element))
     (aset element "---ref-fn" new-ref)))
 
 (defn- set-or-remove-attribute! [element k v]
@@ -286,7 +299,6 @@
             (.setAttributeNS element nil k v))))
 
 (defn- set-attributes! [element attrs]
-  (apply-ref-change element nil (:ref attrs))
   (doseq [[k v] attrs]
     (when (not= k :ref)
       (cond
@@ -342,6 +354,9 @@
       (doseq [child content]
         (when-let [child-node (hiccup->dom child children-ns render-state)]
           (.appendChild element child-node))))
+    (when-let [ref-fn (:ref attrs)]
+      (aset element "---ref-fn" ref-fn)
+      (queue-ref! (:runtime @render-state) ref-fn element))
     (when (some? value)
       (if (and (= "SELECT" (.-tagName element)) (.-multiple element))
         (let [value-set (set value)]
@@ -498,11 +513,11 @@
 
 (defn- unmount-node-and-children [node]
   (when node
+    (doseq [child (vec (aget node "childNodes"))]
+      (unmount-node-and-children child))
     (when-let [ref-fn (aget node "---ref-fn")]
       (ref-fn nil)
-      (aset node "---ref-fn" nil))
-    (doseq [child (vec (aget node "childNodes"))]
-      (unmount-node-and-children child))))
+      (aset node "---ref-fn" nil))))
 
 (defn- remove-node-and-unmount! [node]
   (when node
@@ -539,10 +554,10 @@
   (let [s (second hiccup)]
     (if (map? s) s {})))
 
-(defn- patch-attributes [hiccup-a-rendered hiccup-b-rendered dom-a]
+(defn- patch-attributes [hiccup-a-rendered hiccup-b-rendered dom-a runtime]
   (let [a-attrs (get-attrs hiccup-a-rendered)
         b-attrs (get-attrs hiccup-b-rendered)]
-    (apply-ref-change dom-a (:ref a-attrs) (:ref b-attrs))
+    (apply-ref-change dom-a (:ref a-attrs) (:ref b-attrs) runtime)
     (let [all-keys (set (concat (keys a-attrs) (keys b-attrs)))]
       (doseq [k all-keys]
         (when (and (not= k :ref) (not= k :xmlns) (not= k :value) (not= k :dangerouslySetInnerHTML))
@@ -588,7 +603,7 @@
           new-node)
 
         :else
-        (do (patch-attributes hiccup-a-realized hiccup-b-rendered dom-a)
+        (do (patch-attributes hiccup-a-realized hiccup-b-rendered dom-a (:runtime (when render-state @render-state)))
             (let [a-attrs (get-attrs hiccup-a-realized)
                   b-attrs (get-attrs hiccup-b-rendered)
                   a-html (get-in a-attrs [:dangerouslySetInnerHTML :__html])
@@ -665,6 +680,7 @@
             (finally
               (swap! render-state assoc :active false)))))
       (finally
+        (flush-refs! runtime)
         (swap! runtime update :rendering-components disj normalized-component)))))
 
 (defn- notify-watchers [watchers]
@@ -719,7 +735,8 @@
         (swap! roots assoc container
                {:container container
                 :component normalized-component
-                :runtime runtime})))
+                :runtime runtime}))
+      (flush-refs! runtime))
     (finally
       (swap! render-state assoc :active false))))
 
@@ -817,6 +834,7 @@
 ;; Reagent API
 (defn render [component container]
   (let [runtime (core-atom {:runtime-id (str "runtime-" (random-uuid))
+                            :ref-queue (core-atom [])
                             :component-instances (empty-js-map)
                             :pending-watchers []
                             :watcher-flush-scheduled? false
