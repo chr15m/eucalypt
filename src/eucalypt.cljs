@@ -681,8 +681,7 @@
      (nil? dom-a)
      (hiccup->dom hiccup-b-rendered (namespace-uri default-namespace) render-state)
 
-     (or (identical? hiccup-a-rendered hiccup-b-rendered)
-         (= hiccup-a-rendered hiccup-b-rendered))
+     (= hiccup-a-rendered hiccup-b-rendered)
      dom-a
 
      (and (fragment? hiccup-a-rendered) (fragment? hiccup-b-rendered))
