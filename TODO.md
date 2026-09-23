@@ -1,5 +1,14 @@
 # TODO
 
+
+- Check out main Eucalypt and see which tests fail that aren't in extensions.
+- Add reagent runner to CI.
+- Backport reagent runner to main branch and see if all pass?
+- Fix failing snake test reported by Borkdude
+  have to run 100 times to catch it so it's non-deterministic
+  https://github.com/squint-cljs/squint/actions/runs/35005700343/job/104504773700#step:10:267
+
+
 ## Current Sprint: Reagent 1.0 Parity
 
 ### Blockers

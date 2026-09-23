@@ -244,16 +244,22 @@
     (= :on-double-click k)
     "ondblclick"
     :else
-    (.replaceAll k "-" "")))
+    (-> (str k)
+        .toLowerCase
+        (.replaceAll "-" ""))))
 
 (defn- assign-event! [element event-key handler]
   (let [event-name (get-event-name event-key (.-tagName element))]
-    (aset element event-name handler)))
+    (aset element event-name (if (fn? handler) handler nil))))
 
-(defn- apply-style! [element style-map]
-  (if (not-empty style-map)
-    (.setAttribute element "style" (style-map->css-str style-map))
-    (.removeAttribute element "style")))
+(defn- apply-style! [element style-val]
+  (let [css-text (if (string? style-val)
+                   style-val
+                   (when (map? style-val)
+                     (style-map->css-str style-val)))]
+    (if (not-empty css-text)
+      (.setAttribute element "style" css-text)
+      (.removeAttribute element "style"))))
 
 (defn- apply-class! [element class-val]
   (let [normalized (if (and (sequential? class-val) (not (string? class-val)))
@@ -271,7 +277,7 @@
 
 (defn- set-or-remove-attribute! [element k v]
   (cond
-    (.startsWith k "on-") (assign-event! element k v)
+    (.test #"^on[-A-Z]" (str k)) (assign-event! element k v)
     (= :style k) (apply-style! element v)
     (= :class k) (apply-class! element v)
     (or (= :checked k) (= :selected k)) (aset element k v)
