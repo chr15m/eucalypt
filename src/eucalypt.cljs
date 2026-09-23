@@ -873,9 +873,7 @@
             (when-not (identical? old-comp new-comp)
               (swap! runtime update :mounted-components dissoc old-comp))
             (flush-refs! runtime))))
-      (do
-        (do-render new-comp container rs)
-        (flush-refs! runtime)))))
+      (do-render new-comp container rs))))
 
 ; mirrored as atom below. A deftype implementing the squint ref protocols:
 ; deref registers the active watcher, reset!/swap! notify watchers and
