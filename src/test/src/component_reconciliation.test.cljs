@@ -165,6 +165,45 @@
                          (th/assert-equal (-> container .-firstChild .-innerHTML)
                                           "<div>abc</div><button>First Button</button><button>Second Button</button><button>Third Button</button>"))))))))))
 
+(describe "Tag type reconciliation"
+  (fn []
+    (it "should reuse matching tags and replace different tags"
+      (fn []
+        (doseq [[old-tag new-tag reuse?]
+                [[:div :div true]
+                 [:div.item :div.item true]
+                 [:div#item :div#item true]
+                 [:div#item.active :div#item.active.extra true]
+                 [:span.item :div.item false]]]
+          (let [container (.createElement js/document "div")]
+            (.appendChild js/document.body container)
+            (r/render [:section [old-tag "before"]] container)
+            (let [original (.-firstChild (.-firstChild container))]
+              (r/render [:section [new-tag "after"]] container)
+              (let [updated (.-firstChild (.-firstChild container))]
+                (th/assert-equal (identical? original updated) reuse?)
+                (th/assert-equal (.-textContent updated) "after")
+                (th/assert-equal
+                  (.-childElementCount (.-firstChild container)) 1)))))))
+
+    (it "should preserve SVG tag case and namespace when reusing nodes"
+      (fn []
+        (let [container (.createElement js/document "div")]
+          (.appendChild js/document.body container)
+          (r/render [:svg [:linearGradient#paint.gradient
+                           [:stop {:offset "0%"}]]] container)
+          (let [original (.-firstChild (.-firstChild container))]
+            (r/render [:svg [:linearGradient#paint.gradient.extra
+                             [:stop {:offset "100%"}]]] container)
+            (let [updated (.-firstChild (.-firstChild container))]
+              (th/assert-equal (identical? original updated) true)
+              (th/assert-equal (.-localName updated) "linearGradient")
+              (th/assert-equal (.-namespaceURI updated)
+                               "http://www.w3.org/2000/svg")
+              (th/assert-equal
+                (.getAttribute (.-firstChild updated) "offset")
+                "100%"))))))))
+
 (describe "Children as props (via arguments)"
   (fn []
     (it "should handle various child types passed as props"
