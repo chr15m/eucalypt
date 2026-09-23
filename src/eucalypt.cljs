@@ -651,17 +651,16 @@
   (let [s (second hiccup)]
     (if (map? s) s {})))
 
-(defn- patch-attributes [hiccup-a-rendered hiccup-b-rendered dom-a runtime preserve-ref?]
+(defn- patch-attributes [hiccup-a-rendered hiccup-b-rendered dom-a]
   (let [a-attrs (get-attrs hiccup-a-rendered)
-        b-attrs (get-attrs hiccup-b-rendered)]
-    (apply-ref-change dom-a (:ref a-attrs) (:ref b-attrs) runtime preserve-ref?)
-    (let [all-keys (set (concat (keys a-attrs) (keys b-attrs)))]
-      (doseq [k all-keys]
-        (when (and (not= k :ref) (not= k :xmlns) (not= k :value) (not= k :dangerouslySetInnerHTML))
-          (let [old-v (get a-attrs k)
-                new-v (get b-attrs k)]
-            (when (not= old-v new-v)
-              (set-or-remove-attribute! dom-a k new-v))))))))
+        b-attrs (get-attrs hiccup-b-rendered)
+        all-keys (set (concat (keys a-attrs) (keys b-attrs)))]
+    (doseq [k all-keys]
+      (when (and (not= k :ref) (not= k :xmlns) (not= k :value) (not= k :dangerouslySetInnerHTML))
+        (let [old-v (get a-attrs k)
+              new-v (get b-attrs k)]
+          (when (not= old-v new-v)
+            (set-or-remove-attribute! dom-a k new-v)))))))
 
 (defn- realize-deep [x]
   (cond
@@ -725,42 +724,46 @@
 
          :else
          (do
-           (patch-attributes h-a h-b dom-a (:runtime (when render-state @render-state)) preserve-ref?)
-          (let [a-attrs (get-attrs h-a)
-                b-attrs (get-attrs h-b)
-                a-html (get-in a-attrs [:dangerouslySetInnerHTML :__html])
-                b-html (get-in b-attrs [:dangerouslySetInnerHTML :__html])]
-            (cond
-              (some? b-html)
-              (when (not= a-html b-html)
-                (set! (.-innerHTML dom-a) b-html))
+           (patch-attributes h-a h-b dom-a)
+           (let [a-attrs (get-attrs h-a)
+                 b-attrs (get-attrs h-b)
+                 a-html (get-in a-attrs [:dangerouslySetInnerHTML :__html])
+                 b-html (get-in b-attrs [:dangerouslySetInnerHTML :__html])]
+             (cond
+               (some? b-html)
+               (when (not= a-html b-html)
+                 (set! (.-innerHTML dom-a) b-html))
 
-              (some? a-html)
-              (do
-                (set! (.-innerHTML dom-a) "")
-                (patch-children h-a h-b dom-a render-state))
+               (some? a-html)
+               (do
+                 (set! (.-innerHTML dom-a) "")
+                 (patch-children h-a h-b dom-a render-state))
 
-              :else
-              (patch-children h-a h-b dom-a render-state)))
-          (let [a-attrs (get-attrs h-a)
-                b-attrs (get-attrs h-b)
-                b-value (:value b-attrs)]
-            (when (and (contains? b-attrs :value) (not= (:value a-attrs) b-value))
-              (if (and (= "SELECT" (.-tagName dom-a)) (.-multiple dom-a))
-                (let [value-set (set b-value)]
-                  (doseq [opt (.-options dom-a)]
-                    (aset opt "selected" (contains? value-set (.-value opt)))))
-                (let [tag (.-tagName dom-a)
-                      is-text-input (or (= "INPUT" tag) (= "TEXTAREA" tag))
-                      is-active (identical? dom-a (.-activeElement js/document))]
-                  (if (and is-text-input is-active)
-                    (let [s (.-selectionStart dom-a)
-                          e (.-selectionEnd dom-a)]
-                      (aset dom-a "value" b-value)
-                      (set! (.-selectionStart dom-a) s)
-                      (set! (.-selectionEnd dom-a) e))
-                    (aset dom-a "value" b-value))))))
-          dom-a))))))
+               :else
+               (patch-children h-a h-b dom-a render-state)))
+           (let [a-attrs (get-attrs h-a)
+                 b-attrs (get-attrs h-b)
+                 rt (:runtime (when render-state @render-state))]
+             (apply-ref-change dom-a (:ref a-attrs) (:ref b-attrs) rt preserve-ref?))
+           (let [a-attrs (get-attrs h-a)
+                 b-attrs (get-attrs h-b)
+                 b-value (:value b-attrs)]
+             (when (and (contains? b-attrs :value) (not= (:value a-attrs) b-value))
+               (if (and (= "SELECT" (.-tagName dom-a)) (.-multiple dom-a))
+                 (let [value-set (set b-value)]
+                   (doseq [opt (.-options dom-a)]
+                     (aset opt "selected" (contains? value-set (.-value opt)))))
+                 (let [tag (.-tagName dom-a)
+                       is-text-input (or (= "INPUT" tag) (= "TEXTAREA" tag))
+                       is-active (identical? dom-a (.-activeElement js/document))]
+                   (if (and is-text-input is-active)
+                     (let [s (.-selectionStart dom-a)
+                           e (.-selectionEnd dom-a)]
+                       (aset dom-a "value" b-value)
+                       (set! (.-selectionStart dom-a) s)
+                       (set! (.-selectionEnd dom-a) e))
+                     (aset dom-a "value" b-value))))))
+           dom-a))))))
 
 (defn- modify-dom [runtime normalized-component]
   (if (contains? (:rendering-components @runtime) normalized-component)
