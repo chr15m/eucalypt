@@ -639,13 +639,11 @@
                     :else acc))
                 [] new-dom-nodes-nested)]
 
-    (doseq [info (vals keyed-map)]
+    (doseq [info (concat (vals keyed-map) (remove :used? unkeyed-pool))]
       (let [d (:dom info)]
-        (if (vector? d) (run! remove-node-and-unmount! d) (remove-node-and-unmount! d))))
-    (doseq [info unkeyed-pool
-            :when (not (:used? info))]
-      (let [d (:dom info)]
-        (if (vector? d) (run! remove-node-and-unmount! d) (remove-node-and-unmount! d))))
+        (if (vector? d)
+          (run! remove-node-and-unmount! d)
+          (remove-node-and-unmount! d))))
 
     (let [num-new (count new-dom-nodes)]
       (dotimes [i num-new]
