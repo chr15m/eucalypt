@@ -301,10 +301,8 @@
 
 (defn- set-attributes! [element attrs]
   (doseq [[k v] attrs]
-    (when (not= k :ref)
-      (cond
-        (= :xmlns k) nil
-        :else (set-or-remove-attribute! element k v)))))
+    (when (and (not= k :ref) (not= k :xmlns))
+      (set-or-remove-attribute! element k v))))
 
 (defn- fragment? [x]
   (and (vector? x) (= :<> (aget x 0))))
@@ -681,8 +679,7 @@
      (nil? dom-a)
      (hiccup->dom hiccup-b-rendered (namespace-uri default-namespace) render-state)
 
-     (or (identical? hiccup-a-rendered hiccup-b-rendered)
-         (= hiccup-a-rendered hiccup-b-rendered))
+     (= hiccup-a-rendered hiccup-b-rendered)
      dom-a
 
      (and (fragment? hiccup-a-rendered) (fragment? hiccup-b-rendered))
@@ -876,9 +873,7 @@
             (when-not (identical? old-comp new-comp)
               (swap! runtime update :mounted-components dissoc old-comp))
             (flush-refs! runtime))))
-      (do
-        (do-render new-comp container rs)
-        (flush-refs! runtime)))))
+      (do-render new-comp container rs))))
 
 ; mirrored as atom below. A deftype implementing the squint ref protocols:
 ; deref registers the active watcher, reset!/swap! notify watchers and
