@@ -295,14 +295,15 @@
                 (aset el "---ref-cleanup" (when (fn? cleanup) cleanup))))))))))
 
 (defn- apply-ref-change [element old-ref new-ref runtime preserve-ref?]
-  (let [cur-ref (aget element "---ref-fn")]
-    (if (and preserve-ref? (some? cur-ref) (some? new-ref))
-      (aset element "---ref-fn" new-ref)
-      (when (not= old-ref new-ref)
-        (when old-ref (cleanup-ref! element))
-        (when new-ref
-          (aset element "---ref-fn" new-ref)
-          (queue-ref! runtime new-ref element))))))
+  (let [cur-ref (aget element "---ref-fn")
+        changed? (if preserve-ref?
+                   (and (not (identical? cur-ref new-ref)) (identical? cur-ref old-ref))
+                   (not= old-ref new-ref))]
+    (when changed?
+      (when old-ref (cleanup-ref! element))
+      (when new-ref
+        (aset element "---ref-fn" new-ref)
+        (queue-ref! runtime new-ref element)))))
 
 (defn- set-or-remove-attribute! [element k v]
   (cond
