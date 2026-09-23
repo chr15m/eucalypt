@@ -95,7 +95,7 @@
                (let [existing (get-in state [:subscriptions component-key host])]
                  (if (= watcher (:watcher existing))
                    state
-                   (let [subs (or (:subscriptions state) (empty-js-map))
+                   (let [subs (:subscriptions state)
                          component-map (or (get subs component-key) (empty-js-map))
                          entry {:host host
                                 :watchers-atom watchers-atom
@@ -210,14 +210,12 @@
               (swap! watchers-atom
                      (fn [state]
                        (dissoc (or state (empty-js-map)) key)))))))
-      (swap! runtime update :subscriptions
-             (fn [subs]
-               (dissoc (or subs (empty-js-map)) normalized-component))))
+      (swap! runtime update :subscriptions dissoc normalized-component))
     nil))
 
 (defn- remove-all-runtime-watchers! [runtime]
   (when runtime
-    (let [components (keys (or (:subscriptions @runtime) (empty-js-map)))]
+    (let [components (keys (:subscriptions @runtime))]
       (doseq [component components]
         (remove-watchers-for-component runtime component)))))
 
