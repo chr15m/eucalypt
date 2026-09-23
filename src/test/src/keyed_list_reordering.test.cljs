@@ -176,11 +176,20 @@
 (def mounted-actions (atom []))
 
 (defn comp-with-lifecycle []
-  (fn [i]
-    [:div {:ref (fn [el]
-                  (when el
-                    (swap! mounted-actions conj (str "mounted " i))))}
-     "Hello"]))
+  (js/console.log "Keyed lifecycle: init")
+  (let [last-element (atom nil)]
+    (fn [i]
+      (js/console.log "Keyed lifecycle: render" i)
+      [:div {:ref (fn [el]
+                    (js/console.log
+                      "Keyed lifecycle: ref" i
+                      "attached" (some? el)
+                      "same-node" (and (some? el)
+                                       (identical? el @last-element)))
+                    (when el
+                      (reset! last-element el)
+                      (swap! mounted-actions conj (str "mounted " i))))}
+       "Hello"])))
 
 (def replacement-state (r/atom {:y "1"}))
 
