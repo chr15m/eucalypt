@@ -273,6 +273,16 @@
   (when (and runtime ref-fn element)
     (swap! (:ref-queue @runtime) conj [ref-fn element])))
 
+(defn- cleanup-ref! [element]
+  (when element
+    (let [cleanup (aget element "---ref-cleanup")
+          ref-fn (aget element "---ref-fn")]
+      (cond
+        (fn? cleanup) (cleanup)
+        (fn? ref-fn) (ref-fn nil))
+      (aset element "---ref-cleanup" nil)
+      (aset element "---ref-fn" nil))))
+
 (defn- flush-refs! [runtime]
   (when-let [q (:ref-queue (when runtime @runtime))]
     (let [refs @q]
@@ -280,16 +290,19 @@
         (reset! q [])
         (doseq [[ref-fn el] refs]
           (when (fn? ref-fn)
-            (ref-fn el)))))))
+            (let [cleanup (ref-fn el)]
+              (when el
+                (aset el "---ref-cleanup" (when (fn? cleanup) cleanup))))))))))
 
 (defn- apply-ref-change [element old-ref new-ref runtime preserve-ref?]
   (let [cur-ref (aget element "---ref-fn")]
     (if (and preserve-ref? (some? cur-ref) (some? new-ref))
       (aset element "---ref-fn" new-ref)
       (when (not= old-ref new-ref)
-        (when old-ref (old-ref nil))
-        (when new-ref (queue-ref! runtime new-ref element))
-        (aset element "---ref-fn" new-ref)))))
+        (when old-ref (cleanup-ref! element))
+        (when new-ref
+          (aset element "---ref-fn" new-ref)
+          (queue-ref! runtime new-ref element))))))
 
 (defn- set-or-remove-attribute! [element k v]
   (cond
@@ -540,9 +553,7 @@
   (when node
     (doseq [child (vec (aget node "childNodes"))]
       (unmount-node-and-children child))
-    (when-let [ref-fn (aget node "---ref-fn")]
-      (ref-fn nil)
-      (aset node "---ref-fn" nil))))
+    (cleanup-ref! node)))
 
 (defn- remove-node-and-unmount! [node]
   (when node
