@@ -301,6 +301,107 @@
                              "<div><span>child</span></div>")
             (th/assert-equal @calls {:parent 1 :init 1 :render 1})))))))
 
+(describe "Nested component updates"
+  (fn []
+    (it "should skip an unchanged child on a parent update"
+      (fn []
+        (let [container (.createElement js/document "div")
+              parent-state (r/atom 0)
+              child-renders (atom 0)]
+          (.appendChild js/document.body container)
+          (letfn [(child [label]
+                    (swap! child-renders inc)
+                    [:span label])
+                  (parent []
+                    [:div
+                     [:p @parent-state]
+                     [child "child"]])]
+            (r/render [parent] container)
+            (th/assert-equal @child-renders 1)
+            (reset! parent-state 1)
+            (-> (th/wait-for-render)
+                (.then
+                  (fn []
+                    (js/console.log "Unchanged child renders:"
+                                    @child-renders)
+                    (th/assert-equal
+                      (.-innerHTML container)
+                      "<div><p>1</p><span>child</span></div>")
+                    (th/assert-equal @child-renders 1))))))))
+
+    (it "should render a child when its argument changes"
+      (fn []
+        (let [container (.createElement js/document "div")
+              label (r/atom "before")
+              child-renders (atom 0)]
+          (.appendChild js/document.body container)
+          (letfn [(child [text]
+                    (swap! child-renders inc)
+                    [:span text])
+                  (parent []
+                    [:div [child @label]])]
+            (r/render [parent] container)
+            (th/assert-equal @child-renders 1)
+            (reset! label "after")
+            (-> (th/wait-for-render)
+                (.then
+                  (fn []
+                    (js/console.log "Changed child argument renders:"
+                                    @child-renders)
+                    (th/assert-equal (.-innerHTML container)
+                                     "<div><span>after</span></div>")
+                    (th/assert-equal @child-renders 2))))))))
+
+    (it "should retain child subscriptions after a parent update"
+      (fn []
+        (let [container (.createElement js/document "div")
+              parent-state (r/atom 0)
+              calls (atom {:init 0 :render 0})]
+          (.appendChild js/document.body container)
+          (letfn [(child []
+                    (swap! calls update :init inc)
+                    (let [local-state (r/atom 0)]
+                      (fn []
+                        (swap! calls update :render inc)
+                        [:button
+                         {:on-click #(swap! local-state inc)}
+                         @local-state])))
+                  (parent []
+                    [:div
+                     [:p @parent-state]
+                     [child]])]
+            (r/render [parent] container)
+            (th/assert-equal @calls {:init 1 :render 1})
+            (let [button (.querySelector container "button")]
+              (reset! parent-state 1)
+              (-> (th/wait-for-render)
+                  (.then
+                    (fn []
+                      (js/console.log "Child after parent update:"
+                                      (pr-str @calls))
+                      (th/assert-equal
+                        (.-innerHTML container)
+                        "<div><p>1</p><button>0</button></div>")
+                      (th/assert-equal
+                        (identical?
+                          button (.querySelector container "button"))
+                        true)
+                      (.click button)
+                      (th/wait-for-render)))
+                  (.then
+                    (fn []
+                      (js/console.log "Child after local update:"
+                                      (pr-str @calls))
+                      (th/assert-equal
+                        (.-innerHTML container)
+                        "<div><p>1</p><button>1</button></div>")
+                      (th/assert-equal
+                        (identical?
+                          button (.querySelector container "button"))
+                        true)
+                      (th/assert-equal
+                        @calls {:init 1 :render 2})))))))))))
+
 (describe "Component initialization"
   (fn []
     (it "should not crash when setting state in constructor"
