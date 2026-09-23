@@ -150,13 +150,16 @@
     (swap! render-state assoc :positional-key-counter next-val)
     next-val))
 
-(defn- run-watcher-now [watcher]
+(defn with-watcher [watcher f]
   (let [old-watcher *watcher*]
     (try
       (set! *watcher* watcher)
-      (watcher)
+      (f)
       (finally
         (set! *watcher* old-watcher)))))
+
+(defn- run-watcher-now [watcher]
+  (with-watcher watcher watcher))
 
 (defn- flush-queued-watchers [runtime]
   (let [queued (:pending-watchers @runtime)]
@@ -192,17 +195,12 @@
 (declare modify-dom)
 
 (defn- with-watcher-bound [normalized-component render-state f]
-  (let [old-watcher *watcher*
-        runtime (render-state-runtime render-state)
+  (let [runtime (render-state-runtime render-state)
         watcher-fn (with-meta* #(modify-dom runtime normalized-component)
                      {:normalized-component normalized-component
                       :should-defer? #(boolean (:active @render-state))
                       :runtime runtime})]
-    (try
-      (set! *watcher* watcher-fn)
-      (f)
-      (finally
-        (set! *watcher* old-watcher)))))
+    (with-watcher watcher-fn f)))
 
 (defn- remove-watchers-for-component [runtime normalized-component]
   (let [runtime-state (when runtime @runtime)
@@ -651,10 +649,8 @@
   (let [s (second hiccup)]
     (if (map? s) s {})))
 
-(defn- patch-attributes [hiccup-a-rendered hiccup-b-rendered dom-a]
-  (let [a-attrs (get-attrs hiccup-a-rendered)
-        b-attrs (get-attrs hiccup-b-rendered)
-        all-keys (set (concat (keys a-attrs) (keys b-attrs)))]
+(defn- patch-attributes [a-attrs b-attrs dom-a]
+  (let [all-keys (set (concat (keys a-attrs) (keys b-attrs)))]
     (doseq [k all-keys]
       (when (and (not= k :ref) (not= k :xmlns) (not= k :value) (not= k :dangerouslySetInnerHTML))
         (let [old-v (get a-attrs k)
@@ -723,11 +719,10 @@
            new-node)
 
          :else
-         (do
-           (patch-attributes h-a h-b dom-a)
-           (let [a-attrs (get-attrs h-a)
-                 b-attrs (get-attrs h-b)
-                 a-html (get-in a-attrs [:dangerouslySetInnerHTML :__html])
+         (let [a-attrs (get-attrs h-a)
+               b-attrs (get-attrs h-b)]
+           (patch-attributes a-attrs b-attrs dom-a)
+           (let [a-html (get-in a-attrs [:dangerouslySetInnerHTML :__html])
                  b-html (get-in b-attrs [:dangerouslySetInnerHTML :__html])]
              (cond
                (some? b-html)
@@ -741,13 +736,9 @@
 
                :else
                (patch-children h-a h-b dom-a render-state)))
-           (let [a-attrs (get-attrs h-a)
-                 b-attrs (get-attrs h-b)
-                 rt (:runtime (when render-state @render-state))]
+           (let [rt (:runtime (when render-state @render-state))]
              (apply-ref-change dom-a (:ref a-attrs) (:ref b-attrs) rt preserve-ref?))
-           (let [a-attrs (get-attrs h-a)
-                 b-attrs (get-attrs h-b)
-                 b-value (:value b-attrs)]
+           (let [b-value (:value b-attrs)]
              (when (and (contains? b-attrs :value) (not= (:value a-attrs) b-value))
                (if (and (= "SELECT" (.-tagName dom-a)) (.-multiple dom-a))
                  (let [value-set (set b-value)]
@@ -945,12 +936,7 @@
   IDeref
   (-deref [this]
     (ensure-watcher-registered! this watchers)
-    (let [old-watcher *watcher*]
-      (try
-        (set! *watcher* nil)
-        (get-in @the-ratom path)
-        (finally
-          (set! *watcher* old-watcher)))))
+    (with-watcher nil #(get-in @the-ratom path)))
   ISwap
   (-swap! [_this f]
     (swap! the-ratom
@@ -988,14 +974,9 @@
 ;; Reagent API
 (defn reaction [f & params]
   (let [ra (ratom nil)
-        watcher #(reset! ra (apply f params))
-        old-watcher *watcher*]
-    (try
-      (set! *watcher* watcher)
-      (watcher)
-      (->Reaction ra)
-      (finally
-        (set! *watcher* old-watcher)))))
+        watcher #(reset! ra (apply f params))]
+    (run-watcher-now watcher)
+    (->Reaction ra)))
 
 ;; Reagent API
 (defn render [component container]
