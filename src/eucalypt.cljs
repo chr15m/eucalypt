@@ -121,9 +121,7 @@
 
 (defn- update-component-cache! [runtime update-fn]
   (when runtime
-    (swap! runtime update :component-instances
-           (fn [instances]
-             (update-fn (or instances (empty-js-map)))))))
+    (swap! runtime update :component-instances update-fn)))
 
 (defn- runtime-mounted-info [runtime normalized-component]
   (when runtime
