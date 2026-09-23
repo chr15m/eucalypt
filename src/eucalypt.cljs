@@ -301,10 +301,8 @@
 
 (defn- set-attributes! [element attrs]
   (doseq [[k v] attrs]
-    (when (not= k :ref)
-      (cond
-        (= :xmlns k) nil
-        :else (set-or-remove-attribute! element k v)))))
+    (when (and (not= k :ref) (not= k :xmlns))
+      (set-or-remove-attribute! element k v))))
 
 (defn- fragment? [x]
   (and (vector? x) (= :<> (aget x 0))))
