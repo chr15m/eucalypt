@@ -210,11 +210,9 @@
               (swap! watchers-atom
                      (fn [state]
                        (dissoc (or state (empty-js-map)) key)))))))
-      (swap! runtime
-             (fn [state]
-               (let [subs (or (:subscriptions state) (empty-js-map))
-                     new-subs (dissoc subs normalized-component)]
-                 (assoc state :subscriptions new-subs)))))
+      (swap! runtime update :subscriptions
+             (fn [subs]
+               (dissoc (or subs (empty-js-map)) normalized-component))))
     nil))
 
 (defn- remove-all-runtime-watchers! [runtime]
