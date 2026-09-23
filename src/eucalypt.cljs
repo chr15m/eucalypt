@@ -160,11 +160,9 @@
 
 (defn- flush-queued-watchers [runtime]
   (let [queued (:pending-watchers @runtime)]
-    (swap! runtime
-           (fn [state]
-             (-> state
-                 (assoc :pending-watchers []
-                        :watcher-flush-scheduled? false))))
+    (swap! runtime assoc
+           :pending-watchers []
+           :watcher-flush-scheduled? false)
     (doseq [watcher queued]
       (run-watcher-now watcher))))
 
@@ -401,7 +399,7 @@
           result))
       (apply (:reagent-render instance) params))))
 
-(defn- fetch-or-create-component-instance [a-fn _params-vec component-meta render-state]
+(defn- fetch-or-create-component-instance [a-fn component-meta render-state]
   (let [runtime (render-state-runtime render-state)
         component-cache (runtime-component-cache runtime)
         fn-cache (when component-cache (get component-cache a-fn))
@@ -410,14 +408,14 @@
                        (if render-state
                          (next-positional-key! render-state)
                          (random-uuid)))
-        cached-instance (get-in fn-cache [instance-key :instance])]
+        cached-instance (get fn-cache instance-key)]
     (or cached-instance
         (let [instance {:reagent-render a-fn
                         :needs-init true}]
           (update-component-cache! runtime
                                    (fn [cache]
                                      (let [fn-cache (or (get cache a-fn) (empty-js-map))
-                                           new-fn-cache (assoc fn-cache instance-key {:instance instance})]
+                                           new-fn-cache (assoc fn-cache instance-key instance)]
                                        (assoc cache a-fn new-fn-cache))))
           instance))))
 
@@ -427,7 +425,8 @@
           params (subvec component 1)]
       (cond
         (fn? first-element)
-        (let [instance (fetch-or-create-component-instance first-element (vec params) (meta component) render-state)]
+        (let [instance (fetch-or-create-component-instance
+                         first-element (meta component) render-state)]
           (into [instance] params))
 
         (string? first-element)
@@ -766,6 +765,14 @@
                      (aset dom-a "value" b-value))))))
            dom-a))))))
 
+(defn- update-mounted-info! [runtime normalized-component hiccup dom container render-state]
+  (assoc-runtime-mounted-info! runtime normalized-component
+                               {:hiccup hiccup
+                                :dom dom
+                                :container container
+                                :base-namespace (:base-namespace @render-state)
+                                :runtime runtime}))
+
 (defn- modify-dom [runtime normalized-component]
   (if (contains? (:rendering-components @runtime) normalized-component)
     (when *watcher*
@@ -797,22 +804,14 @@
                     (do
                       (swap! render-state assoc :positional-key-counter 0)
                       (patch-children hiccup new-hiccup-rendered container render-state)
-                      (let [base-ns (:base-namespace @render-state)]
-                        (assoc-runtime-mounted-info! runtime normalized-component
-                          {:hiccup new-hiccup-rendered
-                           :dom dom
-                           :container container
-                           :base-namespace base-ns
-                           :runtime runtime})))
+                      (update-mounted-info! runtime normalized-component
+                                            new-hiccup-rendered dom
+                                            container render-state))
                     (let [_ (swap! render-state assoc :positional-key-counter 0)
-                          new-dom (patch hiccup new-hiccup-rendered dom render-state)
-                          base-ns (:base-namespace @render-state)]
-                      (assoc-runtime-mounted-info! runtime normalized-component
-                        {:hiccup new-hiccup-rendered
-                         :dom new-dom
-                         :container container
-                         :base-namespace base-ns
-                         :runtime runtime})
+                          new-dom (patch hiccup new-hiccup-rendered dom render-state)]
+                      (update-mounted-info! runtime normalized-component
+                                            new-hiccup-rendered new-dom
+                                            container render-state)
                       (when (not (identical? dom new-dom))
                         (aset container "innerHTML" "")
                         (.appendChild container new-dom)))))
@@ -851,13 +850,6 @@
   (doseq [child (vec (aget container "childNodes"))]
     (remove-node-and-unmount! child)))
 
-(defn- update-mounted-info! [runtime normalized-component hiccup dom container render-state]
-  (assoc-runtime-mounted-info! runtime normalized-component
-                               {:hiccup hiccup
-                                :dom dom
-                                :container container
-                                :base-namespace (:base-namespace @render-state)
-                                :runtime runtime}))
 
 (defn- do-render [normalized-component container render-state]
   (unmount-components container)
