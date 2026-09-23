@@ -32,7 +32,7 @@
                   (doseq [hook hooks] (hook))
                   (swap! test-results update :failed inc)
                   (js/console.log (str "  ✗ " test-name))
-                  (js/console.log (str "    Error: " (.-message e))))))))
+                  (js/console.log (str "    Error: " (or (.-stack e) (.-message e)))))))))
 
 (defn describe [suite-name test-fn]
   (reset! registered-tests [])
