@@ -739,7 +739,16 @@
                 (let [value-set (set b-value)]
                   (doseq [opt (.-options dom-a)]
                     (aset opt "selected" (contains? value-set (.-value opt)))))
-                (aset dom-a "value" b-value))))
+                (let [tag (.-tagName dom-a)
+                      is-text-input (or (= "INPUT" tag) (= "TEXTAREA" tag))
+                      is-active (identical? dom-a (.-activeElement js/document))]
+                  (if (and is-text-input is-active)
+                    (let [s (.-selectionStart dom-a)
+                          e (.-selectionEnd dom-a)]
+                      (aset dom-a "value" b-value)
+                      (set! (.-selectionStart dom-a) s)
+                      (set! (.-selectionEnd dom-a) e))
+                    (aset dom-a "value" b-value))))))
           dom-a))))))
 
 (defn- modify-dom [runtime normalized-component]
