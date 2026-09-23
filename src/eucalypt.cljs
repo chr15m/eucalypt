@@ -135,15 +135,11 @@
            (fn [components]
              (assoc (or components (empty-js-map)) normalized-component info)))))
 
-(defn- create-render-state [{:keys [normalized-component container base-namespace runtime]}]
-  (let [state {:active true
-               :positional-key-counter 0
-               :base-namespace (normalize-namespace base-namespace)}
-        state (cond-> state
-                normalized-component (assoc :normalized-component normalized-component)
-                container (assoc :container container)
-                runtime (assoc :runtime runtime))]
-    (core-atom state)))
+(defn- create-render-state [{:keys [base-namespace runtime]}]
+  (core-atom {:active true
+              :positional-key-counter 0
+              :base-namespace (normalize-namespace base-namespace)
+              :runtime runtime}))
 
 (defn- next-positional-key! [render-state]
   (let [next-val (inc (:positional-key-counter @render-state))]
@@ -758,8 +754,7 @@
                                {:hiccup hiccup
                                 :dom dom
                                 :container container
-                                :base-namespace (:base-namespace @render-state)
-                                :runtime runtime}))
+                                :base-namespace (:base-namespace @render-state)}))
 
 (defn- modify-dom [runtime normalized-component]
   (if (contains? (:rendering-components @runtime) normalized-component)
@@ -774,11 +769,11 @@
             (do
               (remove-watchers-for-component runtime normalized-component)
               (swap! runtime update :mounted-components dissoc normalized-component))
-            (let [render-state (create-render-state {:normalized-component normalized-component
-                                                     :container container
-                                                     :base-namespace (or base-namespace
-                                                                         (dom->namespace container))
-                                                     :runtime runtime})]
+            (let [render-state
+                  (create-render-state
+                    {:base-namespace (or base-namespace
+                                         (dom->namespace container))
+                     :runtime runtime})]
               (remove-watchers-for-component runtime normalized-component)
               (try
                 (swap! render-state assoc :positional-key-counter 0)
@@ -855,15 +850,15 @@
                             container render-state)
       (when container
         (swap! roots assoc container
-               {:container container
-                :component normalized-component
+               {:component normalized-component
                 :runtime runtime}))
       (flush-refs! runtime))
     (finally
       (swap! render-state assoc :active false))))
 
 (defn- render-into-container [component container runtime old-root-info]
-  (let [rs (create-render-state {:container container :runtime runtime :base-namespace (dom->namespace container)})
+  (let [rs (create-render-state
+             {:runtime runtime :base-namespace (dom->namespace container)})
         new-comp (normalize-component component rs)]
     (if-let [mounted (and old-root-info (runtime-mounted-info runtime (:component old-root-info)))]
       (let [{:keys [hiccup dom]} mounted
@@ -890,7 +885,6 @@
               (swap! runtime update :mounted-components dissoc old-comp))
             (flush-refs! runtime))))
       (do
-        (swap! rs assoc :normalized-component new-comp)
         (do-render new-comp container rs)
         (flush-refs! runtime)))))
 
@@ -979,8 +973,7 @@
 (defn render [component container]
   (if-let [root-info (get @roots container)]
     (render-into-container component container (:runtime root-info) root-info)
-    (let [runtime (core-atom {:runtime-id (str "runtime-" (random-uuid))
-                              :ref-queue (core-atom [])
+    (let [runtime (core-atom {:ref-queue (core-atom [])
                               :component-instances (empty-js-map)
                               :pending-watchers []
                               :watcher-flush-scheduled? false
