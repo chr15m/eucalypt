@@ -31,29 +31,14 @@
           (th/assert-equal (.-textContent container) "12")
 
           (let [first-node (-> container .-firstChild .-firstChild)]
-            ;(js/console.log "Initial first node text:" (.-textContent first-node))
-            ;(js/console.log "Initial first node outerHTML:" (.-outerHTML first-node))
             (th/assert-equal (.-textContent first-node) "1")
 
             ;; Re-render: 2 then 1
-            ;(js/console.log "--- Re-rendering to swap order ---")
-            ;(js/console.log "app-comp(1) hiccup:" (pr-str [app-comp {:i 1}]))
-
-            ;; Check internal state before render
-            #_ (let [root-info (get @r/roots container)
-                     runtime (:runtime root-info)
-                     mounted (:mounted-components @runtime)]
-                 (js/console.log "Mounted components count:" (count mounted)))
-
             (r/render [app-comp {:i 1}] container)
-            ; (js/console.log "HTML after swap:" (.-innerHTML container))
             (th/assert-equal (.-textContent container) "21")
 
             ;; Verify the node containing "1" is still the same instance but moved
             (let [new-second-node (-> container .-firstChild .-lastChild)]
-              ;(js/console.log "New second node text:" (.-textContent new-second-node))
-              ;(js/console.log "New second node outerHTML:" (.-outerHTML new-second-node))
-              ;(js/console.log "Nodes are identical?:" (identical? first-node new-second-node))
               (th/assert-equal (identical? first-node new-second-node) true))))))
 
     (it "should not orphan children"
@@ -276,7 +261,6 @@
                     (swap! calls update :parent inc)
                     [:div [child]])]
             (r/render [parent] container)
-            (js/console.log "Nested form-1 mount:" (pr-str @calls))
             (th/assert-equal (.-innerHTML container)
                              "<div><span>child</span></div>")
             (th/assert-equal @calls {:parent 1 :child 1})))))
@@ -296,7 +280,6 @@
                     (swap! calls update :parent inc)
                     [:div [child]])]
             (r/render [parent] container)
-            (js/console.log "Nested form-2 mount:" (pr-str @calls))
             (th/assert-equal (.-innerHTML container)
                              "<div><span>child</span></div>")
             (th/assert-equal @calls {:parent 1 :init 1 :render 1})))))))
@@ -322,8 +305,6 @@
             (-> (th/wait-for-render)
                 (.then
                   (fn []
-                    (js/console.log "Unchanged child renders:"
-                                    @child-renders)
                     (th/assert-equal
                       (.-innerHTML container)
                       "<div><p>1</p><span>child</span></div>")
@@ -346,8 +327,6 @@
             (-> (th/wait-for-render)
                 (.then
                   (fn []
-                    (js/console.log "Changed child argument renders:"
-                                    @child-renders)
                     (th/assert-equal (.-innerHTML container)
                                      "<div><span>after</span></div>")
                     (th/assert-equal @child-renders 2))))))))
@@ -377,8 +356,6 @@
               (-> (th/wait-for-render)
                   (.then
                     (fn []
-                      (js/console.log "Child after parent update:"
-                                      (pr-str @calls))
                       (th/assert-equal
                         (.-innerHTML container)
                         "<div><p>1</p><button>0</button></div>")
@@ -390,8 +367,6 @@
                       (th/wait-for-render)))
                   (.then
                     (fn []
-                      (js/console.log "Child after local update:"
-                                      (pr-str @calls))
                       (th/assert-equal
                         (.-innerHTML container)
                         "<div><p>1</p><button>1</button></div>")
