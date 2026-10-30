@@ -131,16 +131,19 @@
   (when runtime
     (swap! runtime update :mounted-components assoc normalized-component info)))
 
-(defn- create-render-state [{:keys [base-namespace runtime]}]
+(defn- create-render-state [{:keys [base-namespace runtime root-component always-update?]}]
   (core-atom {:active true
-              :positional-key-counter 0
+              :key-counters {}
+              :active-instances #{}
+              :root-component root-component
+              :always-update? (boolean always-update?)
               :base-namespace (normalize-namespace base-namespace)
               :runtime runtime}))
 
-(defn- next-positional-key! [render-state]
-  (let [next-val (inc (:positional-key-counter @render-state))]
-    (swap! render-state assoc :positional-key-counter next-val)
-    next-val))
+(defn- next-positional-key! [render-state key-prefix]
+  (let [n (inc (get-in @render-state [:key-counters key-prefix] 0))]
+    (swap! render-state assoc-in [:key-counters key-prefix] n)
+    (str key-prefix ":" n)))
 
 (defn with-watcher [watcher f]
   (let [old-watcher *watcher*]
@@ -186,11 +189,15 @@
 (declare hiccup->dom)
 (declare modify-dom)
 
-(defn- with-watcher-bound [normalized-component render-state f]
+(defn- with-watcher-bound [instance render-state f]
   (let [runtime (render-state-runtime render-state)
-        watcher-fn (with-meta* #(modify-dom runtime normalized-component)
-                     {:normalized-component normalized-component
-                      :should-defer? #(boolean (:active @render-state))
+        root-comp (:root-component @render-state)
+        watcher-fn (with-meta* #(when (:dirty? instance)
+                                  (modify-dom runtime root-comp))
+                     {:normalized-component instance
+                      :instance instance
+                      :should-defer? #(or (:active @render-state)
+                                          (boolean (seq (:rendering-components @runtime))))
                       :runtime runtime})]
     (with-watcher watcher-fn f)))
 
@@ -198,6 +205,7 @@
   (let [runtime-state (when runtime @runtime)
         subscriptions (get-in runtime-state [:subscriptions normalized-component])]
     (when (and runtime normalized-component)
+      (aset normalized-component "dirty?" false)
       (when (seq subscriptions)
         (doseq [{:keys [watchers-atom watcher]} (vals subscriptions)]
           (remove-watcher-from-runtime-queue! watcher)
@@ -214,6 +222,27 @@
     (let [components (keys (:subscriptions @runtime))]
       (doseq [component components]
         (remove-watchers-for-component runtime component)))))
+
+(defn- cleanup-unmounted-instances! [runtime active-instances]
+  (when runtime
+    (doseq [instance (keys (:subscriptions @runtime))]
+      (when-not (contains? active-instances instance)
+        (remove-watchers-for-component runtime instance)))
+    (update-component-cache!
+      runtime
+      (fn [cache]
+        (reduce (fn [acc [a-fn fn-cache]]
+                  (let [kept (reduce (fn [m [k inst]]
+                                       (if (contains? active-instances inst)
+                                         (assoc m k inst)
+                                         m))
+                                     (empty-js-map)
+                                     fn-cache)]
+                    (if (pos? (.-size kept))
+                      (assoc acc a-fn kept)
+                      acc)))
+                (empty-js-map)
+                cache)))))
 
 ;; *** hiccup-to-dom implementation ***
 
@@ -383,109 +412,106 @@
       (set-value! element value false))
     element))
 
+(defn- realize-deep [x]
+  (cond
+    (vector? x)
+    (let [res (mapv realize-deep x)]
+      (if-let [m (meta x)] (with-meta res m) res))
+
+    (and (seq? x) (not (string? x)))
+    (apply list (map realize-deep x))
+
+    :else x))
+
 (defn- component->hiccup [normalized-component]
   (let [[instance & params] normalized-component]
     (if (:needs-init instance)
       (let [result (apply (:reagent-render instance) params)]
         (aset instance "needs-init" false)
-        (if (fn? result)
+        (cond
+          (fn? result)
           (do
             (aset instance "reagent-render" result)
             (apply result params))
-          result))
+
+          (and (map? result) (fn? (:reagent-render result)))
+          (let [r (:reagent-render result)]
+            (aset instance "reagent-render" r)
+            (apply r params))
+
+          :else result))
       (apply (:reagent-render instance) params))))
 
-(defn- fetch-or-create-component-instance [a-fn component-meta render-state]
-  (let [runtime (render-state-runtime render-state)
+(defn- fetch-or-create-component-instance [spec component-meta render-state key-prefix]
+  (let [a-fn (if (map? spec) (:reagent-render spec) spec)
+        runtime (render-state-runtime render-state)
         component-cache (runtime-component-cache runtime)
         fn-cache (when component-cache (get component-cache a-fn))
         instance-key (if (contains? component-meta :key)
-                       (:key component-meta)
+                       (str key-prefix ":k:" (:key component-meta))
                        (if render-state
-                         (next-positional-key! render-state)
-                         (random-uuid)))
+                         (next-positional-key! render-state key-prefix)
+                         (str (random-uuid))))
         cached-instance (get fn-cache instance-key)]
-    (or cached-instance
-        (let [instance {:reagent-render a-fn
-                        :needs-init true}]
-          (update-component-cache! runtime
-                                   (fn [cache]
-                                     (let [fn-cache (or (get cache a-fn) (empty-js-map))
-                                           new-fn-cache (assoc fn-cache instance-key instance)]
-                                       (assoc cache a-fn new-fn-cache))))
-          instance))))
+    [(or cached-instance
+         (let [instance {:reagent-render a-fn
+                         :needs-init true}]
+           (update-component-cache! runtime
+                                    (fn [cache]
+                                      (let [fn-cache (or (get cache a-fn) (empty-js-map))
+                                            new-fn-cache (assoc fn-cache instance-key instance)]
+                                        (assoc cache a-fn new-fn-cache))))
+           instance))
+     instance-key]))
 
-(defn- normalize-component [component render-state]
-  (when (vector? component)
-    (let [first-element (aget component 0)
-          params (subvec component 1)]
-      (cond
-        (fn? first-element)
-        (let [instance (fetch-or-create-component-instance
-                         first-element (meta component) render-state)]
-          (into [instance] params))
+(defn- component-spec? [x]
+  (or (fn? x) (and (map? x) (fn? (:reagent-render x)))))
 
-        (string? first-element)
-        (into [{:reagent-render (fn [] component)}]
-              params)
+(defn- component-vec? [x]
+  (and (vector? x) (component-spec? (aget x 0))))
 
-        (map? first-element)
-        (let [component-as-map first-element
-              render-fn (:reagent-render component-as-map)
-              comp-with-lifecycle {:reagent-render render-fn}]
-          (into [comp-with-lifecycle] params))))))
-
-(defn- expand-hiccup [hiccup render-state]
-  (let [m (meta hiccup)
-        res (loop [h hiccup]
-              (cond
-                (and (vector? h) (fn? (first h)))
-                (recur (component->hiccup (normalize-component h render-state)))
-
-                (and (map? h) (:reagent-render h))
-                (recur ((:reagent-render h)))
-
-                :else h))]
-    (if (and m (vector? res) (not (meta res)))
-      (with-meta res m)
-      res)))
+(defn- eval-component [comp-vec render-state key-prefix]
+  (let [spec (aget comp-vec 0)
+        params (realize-deep (subvec comp-vec 1))
+        [instance instance-key] (fetch-or-create-component-instance
+                                  spec (meta comp-vec) render-state key-prefix)
+        runtime (render-state-runtime render-state)]
+    (swap! render-state update :active-instances conj instance)
+    (if (and (not (:needs-init instance))
+             (not (:dirty? instance))
+             (not (:always-update? @render-state))
+             (= params (:params instance)))
+      [(:raw-hiccup instance) instance-key]
+      (do
+        (remove-watchers-for-component runtime instance)
+        (aset instance "params" params)
+        (let [raw (with-watcher-bound
+                    instance render-state
+                    #(realize-deep (component->hiccup (into [instance] params))))]
+          (aset instance "raw-hiccup" raw)
+          [raw instance-key])))))
 
 (defn- hiccup->dom
   ([hiccup render-state]
    (hiccup->dom hiccup (namespace-uri default-namespace) render-state))
   ([hiccup current-ns render-state]
-   (let [hiccup (expand-hiccup hiccup render-state)
-         result
-         (cond
-           (or (string? hiccup) (number? hiccup))
-           (.createTextNode js/document (str hiccup))
+   (cond
+     (or (string? hiccup) (number? hiccup))
+     (.createTextNode js/document (str hiccup))
 
-           (vector? hiccup)
-           (let [tag (aget hiccup 0)]
-             (if (= :<> tag)
-               (let [fragment (.createDocumentFragment js/document)]
-                 (doseq [child (rest hiccup)]
-                   (when-let [child-node (hiccup->dom child current-ns render-state)]
-                     (.appendChild fragment child-node)))
-                 fragment)
-               (create-element hiccup current-ns render-state)))
+     (vector? hiccup)
+     (if (= :<> (aget hiccup 0))
+       (let [fragment (.createDocumentFragment js/document)]
+         (doseq [child (rest hiccup)]
+           (when-let [child-node (hiccup->dom child current-ns render-state)]
+             (.appendChild fragment child-node)))
+         fragment)
+       (create-element hiccup current-ns render-state))
 
-           (seq? hiccup)
-           (let [fragment (.createDocumentFragment js/document)]
-             (doseq [item hiccup]
-               ;; Preserve metadata when processing sequences
-               (let [item-with-meta (if (and (vector? item) (meta item))
-                                      (with-meta item (meta item))
-                                      item)]
-                 (when-let [child-node (hiccup->dom item-with-meta current-ns render-state)]
-                   (.appendChild fragment child-node))))
-             fragment)
+     (or (nil? hiccup) (boolean? hiccup)) nil
 
-           (or (nil? hiccup) (boolean? hiccup)) nil
-
-           :else
-           (.createTextNode js/document (str hiccup)))]
-     result)))
+     :else
+     (.createTextNode js/document (str hiccup)))))
 
 (defn- get-hiccup-children [hiccup]
   (let [content (rest hiccup)]
@@ -498,52 +524,51 @@
        (not (string? x))
        (not (vector? x))))
 
-(defn- fully-render-hiccup [hiccup render-state]
-  (let [input-meta (meta hiccup)
-        is-comp (and (vector? hiccup) (fn? (aget hiccup 0)))
-        hiccup (expand-hiccup hiccup render-state)
-        merged (or (meta hiccup) input-meta)
-        final-meta (if is-comp (assoc (or merged {}) :component-root true) merged)
-        result
-        (cond
-          (or (nil? hiccup) (boolean? hiccup)) nil
-          (hiccup-seq? hiccup)
-          (mapv #(fully-render-hiccup % render-state) hiccup)
+(defn- fully-render-hiccup
+  ([hiccup render-state]
+   (fully-render-hiccup hiccup render-state ""))
+  ([hiccup render-state key-prefix]
+   (let [hiccup (if (and (map? hiccup) (fn? (:reagent-render hiccup)))
+                  [hiccup]
+                  hiccup)
+         input-meta (meta hiccup)]
+     (if (component-vec? hiccup)
+       (let [[raw instance-key] (eval-component hiccup render-state key-prefix)
+             rendered (fully-render-hiccup raw render-state instance-key)
+             merged (merge {:component-root true} (or (meta rendered) {}) input-meta)]
+         (if (vector? rendered)
+           (with-meta rendered merged)
+           rendered))
+       (cond
+         (or (nil? hiccup) (boolean? hiccup)) nil
 
-          (vector? hiccup)
-          (let [attrs (let [?attrs (aget hiccup 1)]
-                        (when (map? ?attrs)
-                          ?attrs))
-                children (if attrs (subvec hiccup 2) (subvec hiccup 1))
-                head (if attrs [(aget hiccup 0) attrs] [(aget hiccup 0)])
-                processed-children
-                (reduce (fn [acc child]
-                          (let [child-is-comp (and (vector? child) (fn? (aget child 0)))
-                                processed (fully-render-hiccup child render-state)
-                                child-m (cond-> (or (meta child) {})
-                                          child-is-comp (assoc :component-root true))]
-                            (cond
-                              (or (nil? processed) (boolean? processed)) acc
+         (hiccup-seq? hiccup)
+         (fully-render-hiccup (into [:<>] (realize-deep hiccup)) render-state key-prefix)
 
-                              ;; Unpack unkeyed fragments
-                              (and (fragment? processed) (not (get-key processed)))
-                              (into acc (subvec processed 1))
+         (vector? hiccup)
+         (let [attrs (let [?attrs (aget hiccup 1)]
+                       (when (map? ?attrs)
+                         ?attrs))
+               children (if attrs (subvec hiccup 2) (subvec hiccup 1))
+               head (if attrs [(aget hiccup 0) attrs] [(aget hiccup 0)])
+               processed-children
+               (reduce (fn [acc child]
+                         (let [processed (fully-render-hiccup child render-state key-prefix)]
+                           (cond
+                             (or (nil? processed) (boolean? processed)) acc
 
-                              ;; Unnest hiccup children
-                              (hiccup-seq? child)
-                              (into acc processed)
+                             ;; Unpack unkeyed fragments
+                             (and (fragment? processed) (not (get-key processed)))
+                             (into acc (subvec processed 1))
 
-                              :else
-                              (let [final-child (if (and (seq child-m) (vector? processed))
-                                                  (with-meta processed (merge child-m (or (meta processed) {})))
-                                                  processed)]
-                                (conj acc final-child)))))
-                        [] children)
-                res (into head processed-children)]
-            (if final-meta (with-meta res final-meta) res))
-          :else
-          hiccup)]
-    result))
+                             :else
+                             (conj acc processed))))
+                       [] children)
+               res (into head processed-children)]
+           (if input-meta (with-meta res input-meta) res))
+
+         :else
+         hiccup)))))
 
 (defn- unmount-node-and-children [node]
   (when node
@@ -654,18 +679,6 @@
           (when (not= old-v new-v)
             (set-or-remove-attribute! dom-a k new-v)))))))
 
-(defn- realize-deep [x]
-  (cond
-    ;; Squint's LazyIterable has a `.gen` property. Realize it to a vector.
-    (and (seq? x) (aget x "gen"))
-    (mapv realize-deep x)
-
-    ;; For other sequential types (vectors, lists), recurse.
-    (and (sequential? x) (not (string? x)))
-    (into (empty x) (map realize-deep x))
-
-    :else x))
-
 (defn- text-like? [x]
   (or (string? x) (number? x)))
 
@@ -708,9 +721,11 @@
            (when (and dom-a (not (instance? js/DocumentFragment dom-a)))
              (if (vector? dom-a)
                (do
-                 (.insertBefore parent new-node (first dom-a))
+                 (when new-node (.insertBefore parent new-node (first dom-a)))
                  (run! remove-node-and-unmount! dom-a))
-               (.replaceWith dom-a new-node)))
+               (if new-node
+                 (.replaceWith dom-a new-node)
+                 (.remove dom-a))))
            new-node)
 
          :else
@@ -745,74 +760,67 @@
                                 :container container
                                 :base-namespace (:base-namespace @render-state)}))
 
+(defn- patch-root! [runtime root-key old-hiccup new-hiccup dom container render-state]
+  (let [new-dom (if (or (fragment? old-hiccup) (fragment? new-hiccup))
+                  (do
+                    (patch-children (if (fragment? old-hiccup) old-hiccup [:<> old-hiccup])
+                                    (if (fragment? new-hiccup) new-hiccup [:<> new-hiccup])
+                                    container render-state)
+                    (when-not (fragment? new-hiccup)
+                      (.-firstChild container)))
+                  (let [d (patch old-hiccup new-hiccup dom render-state)]
+                    (when-not (identical? dom d)
+                      (if d
+                        (when-not (.-parentNode d)
+                          (aset container "innerHTML" "")
+                          (.appendChild container d))
+                        (remove-node-and-unmount! dom)))
+                    d))]
+    (update-mounted-info! runtime root-key new-hiccup new-dom container render-state)))
+
 (defn- modify-dom [runtime normalized-component]
-  (if (contains? (:rendering-components @runtime) normalized-component)
-    (when *watcher*
-      (queue-watcher! *watcher*))
-    (try
-      (swap! runtime update :rendering-components (fnil conj #{}) normalized-component)
-      (when-let [mounted-info (and runtime
-                                   (runtime-mounted-info runtime normalized-component))]
-        (let [{:keys [hiccup dom container base-namespace]} mounted-info]
-          (if-not (and container (or (identical? container js/document.body) (.-isConnected container)))
-            (do
-              (remove-watchers-for-component runtime normalized-component)
-              (swap! runtime update :mounted-components dissoc normalized-component))
-            (let [render-state
-                  (create-render-state
-                    {:base-namespace (or base-namespace
-                                         (dom->namespace container))
-                     :runtime runtime})]
-              (remove-watchers-for-component runtime normalized-component)
-              (try
-                (swap! render-state assoc :positional-key-counter 0)
-                (let [new-hiccup-unrendered (with-watcher-bound
-                                              normalized-component
-                                              render-state
-                                              (fn [] (component->hiccup normalized-component)))
-                      _ (swap! render-state assoc :positional-key-counter 0)
-                      new-hiccup-rendered (fully-render-hiccup new-hiccup-unrendered render-state)]
-                  (if (and (vector? hiccup) (= :<> (first hiccup)))
-                    (do
-                      (swap! render-state assoc :positional-key-counter 0)
-                      (patch-children hiccup new-hiccup-rendered container render-state)
-                      (update-mounted-info! runtime normalized-component
-                                            new-hiccup-rendered dom
-                                            container render-state))
-                    (let [_ (swap! render-state assoc :positional-key-counter 0)
-                          new-dom (patch hiccup new-hiccup-rendered dom render-state)]
-                      (update-mounted-info! runtime normalized-component
-                                            new-hiccup-rendered new-dom
-                                            container render-state)
-                      (when (not (identical? dom new-dom))
-                        (aset container "innerHTML" "")
-                        (.appendChild container new-dom)))))
-                (finally
-                  (swap! render-state assoc :active false)))))))
-      (finally
-        (flush-refs! runtime)
-        (swap! runtime update :rendering-components disj normalized-component)))))
+  (let [[root-key mounted-info]
+        (when runtime
+          (if-let [info (runtime-mounted-info runtime normalized-component)]
+            [normalized-component info]
+            (first (:mounted-components @runtime))))]
+    (if (contains? (:rendering-components @runtime) root-key)
+      (when *watcher*
+        (queue-watcher! *watcher*))
+      (when mounted-info
+        (try
+          (swap! runtime update :rendering-components (fnil conj #{}) root-key)
+          (let [{:keys [hiccup dom container base-namespace]} mounted-info]
+            (if-not (and container (or (identical? container js/document.body) (.-isConnected container)))
+              (do
+                (remove-all-runtime-watchers! runtime)
+                (swap! runtime update :mounted-components dissoc root-key))
+              (let [render-state
+                    (create-render-state
+                      {:base-namespace (or base-namespace (dom->namespace container))
+                       :runtime runtime
+                       :root-component root-key
+                       :always-update? false})]
+                (try
+                  (let [new-hiccup-rendered (fully-render-hiccup root-key render-state)]
+                    (cleanup-unmounted-instances! runtime (:active-instances @render-state))
+                    (patch-root! runtime root-key hiccup new-hiccup-rendered dom container render-state))
+                  (finally
+                    (swap! render-state assoc :active false))))))
+          (finally
+            (flush-refs! runtime)
+            (swap! runtime update :rendering-components disj root-key)))))))
 
 (defn- notify-watchers [watchers]
-  (doseq [watcher (vals @watchers)]
-    (when watcher
-      (if (should-defer-watcher? watcher)
-        (queue-watcher! watcher)
-        (run-watcher-now watcher)))))
-
-(defn- add-modify-dom-watcher-on-ratom-deref
-  "This is where the magic of adding watchers to ratoms happen automatically.
-  This is achieved by setting the dnymaic var *watcher* then evaluating reagent-render
-  which causes the deref of the ratom to trigger adding the watcher to (.-watchers ratom)"
-  [normalized-component render-state]
-  (with-watcher-bound
-    normalized-component
-    render-state
-    (fn []
-      (let [hiccup (component->hiccup normalized-component)
-            base-ns (:base-namespace @render-state)
-            dom (hiccup->dom hiccup base-ns render-state)]
-        [hiccup dom]))))
+  (let [ws (vals @watchers)]
+    (doseq [w ws]
+      (when-let [inst (and w (-> w meta* :instance))]
+        (aset inst "dirty?" true)))
+    (doseq [w ws]
+      (when w
+        (if (should-defer-watcher? w)
+          (queue-watcher! w)
+          (run-watcher-now w))))))
 
 (defn- unmount-components [container]
   (when-let [{:keys [runtime]} (get @roots container)]
@@ -822,24 +830,21 @@
   (doseq [child (vec (aget container "childNodes"))]
     (remove-node-and-unmount! child)))
 
-
-(defn- do-render [normalized-component container render-state]
+(defn- do-render [component container render-state]
   (unmount-components container)
-  (swap! render-state assoc :positional-key-counter 0)
   (try
     (let [runtime (render-state-runtime render-state)
-          [hiccup dom] (add-modify-dom-watcher-on-ratom-deref
-                         normalized-component
-                         render-state)
-          _ (swap! render-state assoc :positional-key-counter 0)
-          hiccup-rendered (fully-render-hiccup hiccup render-state)]
-      (.appendChild container dom)
-      (update-mounted-info! runtime normalized-component hiccup-rendered
+          hiccup-rendered (fully-render-hiccup component render-state)
+          _ (cleanup-unmounted-instances! runtime (:active-instances @render-state))
+          dom (hiccup->dom hiccup-rendered (:base-namespace @render-state) render-state)]
+      (when dom
+        (.appendChild container dom))
+      (update-mounted-info! runtime component hiccup-rendered
                             (when-not (fragment? hiccup-rendered) dom)
                             container render-state)
       (when container
         (swap! roots assoc container
-               {:component normalized-component
+               {:component component
                 :runtime runtime}))
       (flush-refs! runtime))
     (finally
@@ -847,33 +852,26 @@
 
 (defn- render-into-container [component container runtime old-root-info]
   (let [rs (create-render-state
-             {:runtime runtime :base-namespace (dom->namespace container)})
-        new-comp (normalize-component component rs)]
-    (if-let [mounted (and old-root-info (runtime-mounted-info runtime (:component old-root-info)))]
-      (let [{:keys [hiccup dom]} mounted
-            old-comp (:component old-root-info)]
-        (remove-watchers-for-component runtime old-comp)
-        (if (and (not (fragment? hiccup)) dom (not (.-parentNode dom)))
-          (do-render new-comp container rs)
-          (do
-            (swap! rs assoc :positional-key-counter 0)
-            (let [new-h (fully-render-hiccup (with-watcher-bound new-comp rs #(component->hiccup new-comp)) rs)]
-              (swap! rs assoc :positional-key-counter 0)
-              (if (fragment? hiccup)
-                (do
-                  (patch-children hiccup new-h container rs)
-                  (update-mounted-info! runtime new-comp new-h nil container rs))
-                (let [new-dom (patch hiccup new-h dom rs)]
-                  (update-mounted-info! runtime new-comp new-h new-dom container rs)
-                  (when-not (identical? dom new-dom)
-                    (when (.-parentNode dom)
-                      (.replaceWith dom new-dom))
-                    (swap! runtime assoc :component-instances (empty-js-map))))))
-            (swap! roots assoc container (assoc old-root-info :component new-comp))
-            (when-not (identical? old-comp new-comp)
+             {:runtime runtime
+              :base-namespace (dom->namespace container)
+              :root-component component
+              :always-update? true})
+        old-comp (:component old-root-info)
+        mounted (and old-root-info (runtime-mounted-info runtime old-comp))]
+    (if (and mounted (or (fragment? (:hiccup mounted))
+                         (and (:dom mounted) (.-parentNode (:dom mounted)))))
+      (let [{:keys [hiccup dom]} mounted]
+        (try
+          (let [new-h (fully-render-hiccup component rs)]
+            (cleanup-unmounted-instances! runtime (:active-instances @rs))
+            (patch-root! runtime component hiccup new-h dom container rs)
+            (swap! roots assoc container (assoc old-root-info :component component))
+            (when-not (identical? old-comp component)
               (swap! runtime update :mounted-components dissoc old-comp))
-            (flush-refs! runtime))))
-      (do-render new-comp container rs))))
+            (flush-refs! runtime))
+          (finally
+            (swap! rs assoc :active false))))
+      (do-render component container rs))))
 
 ; mirrored as atom below. A deftype implementing the squint ref protocols:
 ; deref registers the active watcher, reset!/swap! notify watchers and
