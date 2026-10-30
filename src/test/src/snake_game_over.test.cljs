@@ -133,6 +133,7 @@
                          (th/assert-equal (:alive? @snake-state) true)
                          (th/assert-equal (.-textContent svg) ""))))
               (.then (fn [] (wait-for-game-over)))
+              (.then (fn [] (th/wait-for-render)))
               (.then (fn []
                        (let [svg (.querySelector container "svg")]
                          (th/assert-not-nil svg)
