@@ -715,17 +715,16 @@
          (let [parent (if (vector? dom-a) (.-parentNode (first dom-a)) (.-parentNode dom-a))
                parent-ns (dom->namespace parent)
                new-node (hiccup->dom h-b parent-ns render-state)]
-           (if (vector? dom-a)
-             (run! remove-node-and-unmount! dom-a)
-             (unmount-node-and-children dom-a))
            (when (and dom-a (not (instance? js/DocumentFragment dom-a)))
              (if (vector? dom-a)
                (do
                  (when new-node (.insertBefore parent new-node (first dom-a)))
                  (run! remove-node-and-unmount! dom-a))
-               (if new-node
-                 (.replaceWith dom-a new-node)
-                 (.remove dom-a))))
+               (do
+                 (unmount-node-and-children dom-a)
+                 (if new-node
+                   (.replaceWith dom-a new-node)
+                   (.remove dom-a)))))
            new-node)
 
          :else
