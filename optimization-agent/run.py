@@ -35,6 +35,13 @@ STOP_FILE = STATE_DIR / "STOP"
 
 MAX_DIFF_BYTES = 40_000
 
+BUILD_ARTIFACTS = [
+    "eucalypt.mjs",
+    "docs/small.html",
+    "docs/index.html",
+    "docs/games.html",
+]
+
 
 def log(msg):
     ts = datetime.now().strftime("%H:%M:%S")
@@ -76,9 +83,10 @@ def ensure_clean_tree():
         sys.exit(1)
 
 
-def restore_build_artifacts():
-    """Discard unstaged tracked build artifact edits before merging."""
-    git(["checkout", "--", "eucalypt.mjs", "docs"], check=False)
+def restore_build_artifacts(cwd=REPO_ROOT):
+    """Discard unstaged tracked build artifact edits."""
+    for path in BUILD_ARTIFACTS:
+        git(["checkout", "--", path], cwd=cwd, check=False)
 
 
 def measure(cwd, save_text_path=None):
@@ -289,7 +297,8 @@ def format_delta(before, after):
 def collect_evidence(
     base_branch, exp_branch, before_m, run_id, round_cost, total_cost
 ):
-    # Ensure any uncommitted edits from worker are captured on the branch
+    # Discard generated build artifacts before capturing any uncommitted edits
+    restore_build_artifacts(WORKTREE_DIR)
     st = git(["status", "--porcelain"], cwd=WORKTREE_DIR).stdout.strip()
     if st:
         git(["add", "-A"], cwd=WORKTREE_DIR, check=False)
@@ -313,6 +322,7 @@ def collect_evidence(
             f"{base_branch}..HEAD",
             "--",
             ".",
+            ":(exclude)eucalypt.mjs",
             ":(exclude)docs/*.html",
             ":(exclude)pnpm-lock.yaml",
             ":(exclude)package-lock.json",
@@ -412,6 +422,7 @@ def main():
     args = parser.parse_args()
 
     ensure_base_branch(args.base_branch)
+    restore_build_artifacts(REPO_ROOT)
     ensure_clean_tree()
 
     total_cost = load_total_cost()

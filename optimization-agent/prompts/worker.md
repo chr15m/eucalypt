@@ -17,7 +17,9 @@ dedicated experiment branch (`{branch}`).
    If you get stuck after reasonable attempts, stop cleanly and document what
    failed and why rather than weakening tests or cheating.
 5. Do NOT weaken, delete, or skip tests to make them pass.
-6. Stage and commit your changes on branch `{branch}` with a clear commit
+6. Stage only the source/config files you intentionally modified (do NOT use
+   `git add -A` and do NOT commit generated build artifacts like `eucalypt.mjs`
+   or `docs/*.html`) and commit on branch `{branch}` with a clear commit
    message.
 7. Write a concise Markdown report to `{report_path}` containing:
    - What was changed (and which files)
