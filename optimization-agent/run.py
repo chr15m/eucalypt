@@ -189,6 +189,7 @@ def parse_pi_usage(stdout_text):
                 continue
             usage = msg.get("usage") or {}
             input_toks += int(usage.get("input") or usage.get("inputTokens") or 0)
+            input_toks += int(usage.get("cacheRead") or usage.get("cache_read_input_tokens") or 0)
             output_toks += int(usage.get("output") or usage.get("outputTokens") or 0)
             c = usage.get("cost")
             if isinstance(c, dict):
@@ -232,11 +233,26 @@ def run_pi(pi_bin, model, prompt_text, cwd, timeout_sec, label, files=None):
                 res.stderr, encoding="utf-8"
             )
         usage = parse_pi_usage(res.stdout)
+        err_msg = None
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    ev = json.loads(line)
+                    if ev.get("type") == "message_end":
+                        m = ev.get("message") or {}
+                        if m.get("errorMessage"):
+                            err_msg = m.get("errorMessage")
+                except ValueError:
+                    pass
+
         log(
             f"Finished pi [{label}] rc={res.returncode} "
             f"time={elapsed:.1f}s cost=${usage['cost_usd']:.4f} "
             f"toks={usage['input_tokens']}in/{usage['output_tokens']}out"
         )
+        if err_msg:
+            log(f"pi [{label}] reported error: {err_msg}")
         if res.returncode != 0:
             err_tail = (res.stderr or res.stdout)[-800:]
             log(f"pi [{label}] stderr/tail:\n{err_tail}")
@@ -419,7 +435,7 @@ def main():
     parser.add_argument(
         "--worker-model",
         default=os.environ.get(
-            "AO_WORKER_MODEL", "openrouter/deepseek/deepseek-v4.1"
+            "AO_WORKER_MODEL", "openrouter/deepseek/deepseek-v4.1-flash"
         ),
     )
     parser.add_argument("--pi-bin", default=os.environ.get("AO_PI_BIN", "pi"))
