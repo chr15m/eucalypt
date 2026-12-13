@@ -14,6 +14,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 AGENT_DIR = REPO_ROOT / "optimization-agent"
 STATE_DIR = AGENT_DIR / "state"
+TRACES_DIR = STATE_DIR / "traces"
 PROMPTS_DIR = AGENT_DIR / "prompts"
 WORKTREE_DIR = REPO_ROOT.parent / "eucalypt-ao-worktree"
 
@@ -224,6 +225,12 @@ def run_pi(pi_bin, model, prompt_text, cwd, timeout_sec, label, files=None):
     try:
         res = run_cmd(cmd, cwd=cwd, check=False, timeout=timeout_sec)
         elapsed = time.time() - t0
+        TRACES_DIR.mkdir(parents=True, exist_ok=True)
+        (TRACES_DIR / f"{label}.jsonl").write_text(res.stdout, encoding="utf-8")
+        if res.stderr:
+            (TRACES_DIR / f"{label}.stderr").write_text(
+                res.stderr, encoding="utf-8"
+            )
         usage = parse_pi_usage(res.stdout)
         log(
             f"Finished pi [{label}] rc={res.returncode} "
