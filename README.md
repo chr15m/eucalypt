@@ -100,11 +100,12 @@ Eucalypt gotchas:
 - Only the `:component-will-unmount` lifecycle hook is currently wired up. Other Reagent lifecycle keys are not yet implemented yet (but `:ref` is).
 - [It's slop code](#use-of-ai).
 
-Some things to watch out for when using Squint, which I ran into building this:
+Some things to watch out for when using Squint:
 
-- Keywords are just strings. No `keyword?`, `name` etc.
-- No `binding`.
-- No `sorted-hashmap`.
+- Keywords are strings: `(= :a "a")` is true and `keyword?` returns true for any string.
+- Calling a map, set or vector held in a local throws: `(m :k)` fails when `m` is a function argument. Use `get`, `contains?` or `nth`.
+- Map keys are strings: `(keys (frequencies [1 2]))` returns `["1" "2"]`.
+- The functions `map`, `filter` and `for` return lazy iterables, not arrays. Call `vec` or `mapv` before a JS array method such as `.join`.
 
 ## Dev
 
