@@ -151,12 +151,8 @@
     next-val))
 
 (defn- run-watcher-now [watcher]
-  (let [old-watcher *watcher*]
-    (try
-      (set! *watcher* watcher)
-      (watcher)
-      (finally
-        (set! *watcher* old-watcher)))))
+  (binding [*watcher* watcher]
+    (watcher)))
 
 (defn- flush-queued-watchers [runtime]
   (let [queued (:pending-watchers @runtime)]
@@ -194,17 +190,13 @@
 (declare modify-dom)
 
 (defn- with-watcher-bound [normalized-component render-state f]
-  (let [old-watcher *watcher*
-        runtime (render-state-runtime render-state)
+  (let [runtime (render-state-runtime render-state)
         watcher-fn (with-meta* #(modify-dom runtime normalized-component)
                      {:normalized-component normalized-component
                       :should-defer? #(boolean (:active @render-state))
                       :runtime runtime})]
-    (try
-      (set! *watcher* watcher-fn)
-      (f)
-      (finally
-        (set! *watcher* old-watcher)))))
+    (binding [*watcher* watcher-fn]
+      (f))))
 
 (defn- remove-watchers-for-component [runtime normalized-component]
   (let [runtime-state (when runtime @runtime)
@@ -754,12 +746,8 @@
   IDeref
   (-deref [this]
     (ensure-watcher-registered! this watchers)
-    (let [old-watcher *watcher*]
-      (try
-        (set! *watcher* nil)
-        (get-in @the-ratom path)
-        (finally
-          (set! *watcher* old-watcher)))))
+    (binding [*watcher* nil]
+      (get-in @the-ratom path)))
   ISwap
   (-swap! [_this f]
     (swap! the-ratom
@@ -797,14 +785,10 @@
 ;; Reagent API
 (defn reaction [f & params]
   (let [ra (ratom nil)
-        watcher #(reset! ra (apply f params))
-        old-watcher *watcher*]
-    (try
-      (set! *watcher* watcher)
+        watcher #(reset! ra (apply f params))]
+    (binding [*watcher* watcher]
       (watcher)
-      (->Reaction ra)
-      (finally
-        (set! *watcher* old-watcher)))))
+      (->Reaction ra))))
 
 ;; Reagent API
 (defn render [component container]
